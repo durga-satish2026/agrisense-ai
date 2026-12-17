@@ -10,7 +10,7 @@ import random
 # పేజీ సెటప్
 st.set_page_config(page_title="AGRI SENSE AI", page_icon="🌱", layout="wide")
 
-# Session State ఇనిషియలైజేషన్ (రిజల్ట్ స్థిరంగా ఉండటానికి)
+# Session State ఇనిషియలైజేషన్
 if "last_result" not in st.session_state:
     st.session_state.last_result = None
 
@@ -30,7 +30,6 @@ def init_db():
                   recommendation TEXT,
                   timestamp TEXT)''')
     
-    # డెమో కోసం ముందుగానే కొన్ని శాంపిల్ రిపోర్టులు యాడ్ చేయడం
     c.execute("SELECT COUNT(*) FROM reports")
     if c.fetchone()[0] == 0:
         sample_data = [
@@ -54,19 +53,32 @@ LOCATIONS = {
     "Ramachandrapuram": (16.8369, 82.0297)
 }
 
-# AI డిటెక్షన్ & రికమెండేషన్ ఫంక్షన్
+# AI డిటెక్షన్ & రికమెండేషన్ ఫంక్షన్ (Healthy Crop సపోర్ట్ తో)
 def analyze_crop_image(image, crop_type, symptoms):
-    symptoms_lower = symptoms.lower()
-    if "spot" in symptoms_lower or "yellow" in symptoms_lower or "blight" in symptoms_lower or "brown" in symptoms_lower:
+    symptoms_lower = symptoms.strip().lower()
+    
+    # 1. ఆరోగ్యకరమైన పంటను గుర్తించడం
+    if symptoms_lower == "" or any(word in symptoms_lower for word in ["healthy", "good", "normal", "fine", "no issue", "bagundhi", "manchi"]):
+        disease = "Healthy Crop (పంట ఆరోగ్యంగా ఉంది)"
+        rec = "1. మీ పంట చాలా ఆరోగ్యంగా ఉంది, ఎటువంటి తెగులు లక్షణాలు లేవు.\n2. ప్రస్తుత నీటి యాజమాన్యం మరియు ఎరువుల మోతాదును ఇలాగే కొనసాగించండి.\n3. వారానికోసారి పొలాన్ని పరిశీలిస్తూ ఉండండి."
+        is_healthy = True
+    # 2. ఆకు ఎండు తెగులు
+    elif any(word in symptoms_lower for word in ["spot", "yellow", "blight", "brown", "dry", "machalu"]):
         disease = "Leaf Blight (ఆకు ఎండు తెగులు)"
         rec = "1. నత్రజని (Urea) వాడకం తగ్గించండి.\n2. Copper Oxychloride (3g/liter) పిచికారీ చేయండి.\n3. పొలంలో నీరు నిల్వ ఉండకుండా చూడండి."
-    elif "hole" in symptoms_lower or "insect" in symptoms_lower or "pest" in symptoms_lower or "worm" in symptoms_lower:
+        is_healthy = False
+    # 3. పురుగు దాడి
+    elif any(word in symptoms_lower for word in ["hole", "insect", "pest", "worm", "purugu", "leaf eat"]):
         disease = "Stem Borer / Pest Attack (పురుగు దాడి)"
         rec = "1. వేప నూనె (Neem Oil 5ml/liter) పిచికారీ చేయండి.\n2. పంట పొలంలో లింగాకర్షక బుట్టలు (Pheromone traps) ఏర్పాటు చేయండి."
+        is_healthy = False
+    # 4. పోషక లోపం
     else:
         disease = "Nitrogen / Nutrient Deficiency (పోషక లోపం)"
         rec = "1. భూసార పరీక్ష ఆధారంగా NPK ఎరువులు వేయండి.\n2. తగినంత తేమ ఉండేలా నీటి తడులు ఇవ్వండి."
-    return disease, rec
+        is_healthy = False
+        
+    return disease, rec, is_healthy
 
 # హెడర్
 st.title("🌱 AGRI SENSE AI - Smart Farms. Smarter Decisions.")
@@ -78,14 +90,14 @@ tab1, tab2 = st.tabs(["👨‍🌾 Farmer Portal (రైతు పోర్ట�
 
 # ================= TAB 1: FARMER PORTAL =================
 with tab1:
-    st.subheader("📸 Report a Crop Issue (పంట సమస్యను నమోదు చేయండి)")
+    st.subheader("📸 Report a Crop Issue (పంట పరిస్థితిని తనిఖీ చేయండి)")
     
     col1, col2 = st.columns(2)
     with col1:
-        farmer_name = st.text_input("Farmer Name (రైతు పేరు)", placeholder="ఉదా: రాజు")
+        farmer_name = st.text_input("Farmer Name (రైతు పేరు)", placeholder="ఉదా: సతీష్")
         location = st.selectbox("Select Location (ప్రాంతం)", list(LOCATIONS.keys()))
         crop_type = st.selectbox("Select Crop (పంట రకం)", ["Paddy (వరి)", "Chilli (మిర్చి)", "Cotton (పత్తి)", "Coconut (కొబ్బరి)", "Vegetables (కూరగాయలు)"])
-        symptoms = st.text_area("Describe Symptoms (ఆకుపై మచ్చలు, పురుగులు మొదలైనవి)", placeholder="ఉదా: ఆకులపై పసుపు రంగు మచ్చలు ఉన్నాయి (Yellow spots on leaves)")
+        symptoms = st.text_area("Describe Symptoms (సమస్య వివరాలు - పంట బాగుంటే ఖాళీగా వదిలేయండి లేదా 'Healthy' అని రాయండి)", placeholder="ఉదా: Yellow spots on leaves (లేదా పంట బాగుంటే ఖాళీగా వదిలేయండి)")
 
     with col2:
         uploaded_file = st.file_uploader("Upload Crop Leaf Photo (పంట ఆకు ఫోటో అప్‌లోడ్ చేయండి)", type=["jpg", "png", "jpeg"])
@@ -96,19 +108,24 @@ with tab1:
     if st.button("🔍 Analyze with AI & Submit Report", type="primary"):
         if uploaded_file is not None and farmer_name:
             with st.spinner("AI Analyzing Crop Image & Checking Nearby Outbreaks..."):
-                disease, recommendation = analyze_crop_image(image, crop_type, symptoms)
+                disease, recommendation, is_healthy = analyze_crop_image(image, crop_type, symptoms)
                 
                 conn = sqlite3.connect('agrisense.db')
                 c = conn.cursor()
-                c.execute("SELECT COUNT(*) FROM reports WHERE location=? AND disease LIKE ?", (location, f"%{disease.split(' ')[0]}%"))
-                nearby_count = c.fetchone()[0]
                 
-                if nearby_count >= 2:
-                    risk_level = "High"
-                elif nearby_count == 1:
-                    risk_level = "Medium"
+                if is_healthy:
+                    risk_level = "None (Safe)"
+                    nearby_count = 0
                 else:
-                    risk_level = "Low"
+                    c.execute("SELECT COUNT(*) FROM reports WHERE location=? AND disease LIKE ?", (location, f"%{disease.split(' ')[0]}%"))
+                    nearby_count = c.fetchone()[0]
+                    
+                    if nearby_count >= 2:
+                        risk_level = "High"
+                    elif nearby_count == 1:
+                        risk_level = "Medium"
+                    else:
+                        risk_level = "Low"
                 
                 lat, lon = LOCATIONS[location]
                 lat += random.uniform(-0.01, 0.01)
@@ -120,26 +137,28 @@ with tab1:
                 conn.commit()
                 conn.close()
 
-                # రిజల్ట్ ను Session State లో సేవ్ చేయడం
                 st.session_state.last_result = {
                     "disease": disease,
                     "risk_level": risk_level,
                     "nearby_count": nearby_count + 1,
                     "recommendation": recommendation,
-                    "location": location
+                    "location": location,
+                    "is_healthy": is_healthy
                 }
         else:
             st.warning("⚠️ దయచేసి మీ పేరు ఎంటర్ చేసి, పంట ఆకు ఫోటో అప్‌లోడ్ చేయండి.")
 
-    # Session State లో రిజల్ట్ ఉంటే స్క్రీన్ మీద స్థిరంగా చూపించడం
+    # రిజల్ట్ చూపించడం
     if st.session_state.last_result is not None:
         res = st.session_state.last_result
         st.divider()
         st.success(f"✅ AI Analysis Complete for {res['location']}!")
         res_col1, res_col2 = st.columns(2)
         with res_col1:
-            st.metric("Detected Issue (గుర్తించిన సమస్య)", res["disease"])
-            if res["risk_level"] == "High":
+            st.metric("Crop Status / Issue (పంట స్థితి)", res["disease"])
+            if res["is_healthy"]:
+                st.success("🌿 Status: Healthy & Safe! ఎటువంటి తెగులు ప్రమాదం లేదు.")
+            elif res["risk_level"] == "High":
                 st.error(f"🚨 Priority Risk Score: {res['risk_level']} (ఈ ప్రాంతంలో ఇదే సమస్య {res['nearby_count']}వ సారి నమోదైంది - Outbreak Alert!)")
             elif res["risk_level"] == "Medium":
                 st.warning(f"⚠️ Priority Risk Score: {res['risk_level']}")
@@ -165,8 +184,16 @@ with tab2:
 
     m = folium.Map(location=[16.95, 82.15], zoom_start=9)
     for _, row in df.iterrows():
-        color = "red" if row['risk_level'] == "High" else ("orange" if row['risk_level'] == "Medium" else "green")
-        popup_text = f"<b>Location:</b> {row['location']}<br><b>Crop:</b> {row['crop_type']}<br><b>Issue:</b> {row['disease']}<br><b>Risk:</b> {row['risk_level']}"
+        if row['risk_level'] == "High":
+            color = "red"
+        elif row['risk_level'] == "Medium":
+            color = "orange"
+        elif row['risk_level'] == "Low":
+            color = "blue"
+        else:
+            color = "green"
+            
+        popup_text = f"<b>Location:</b> {row['location']}<br><b>Crop:</b> {row['crop_type']}<br><b>Status:</b> {row['disease']}<br><b>Risk:</b> {row['risk_level']}"
         folium.Marker(
             location=[row['lat'], row['lon']],
             popup=folium.Popup(popup_text, max_width=250),
